@@ -885,6 +885,12 @@ typedef LayerDefJson = {
 	@uidRef("layer")
 	var autoSourceLayerDefUid: Null<Int>;
 
+	/** UID of the IntGrid layer used as source for automatic value subdivision **/
+	@only("IntGrid layers")
+	@uidRef("layer")
+	@added("1.5.4")
+	var intGridSourceLayerDefUid: Null<Int>;
+
 	/** An array of tags to filter Entities that can be added to this layer **/
 	@internal
 	@added("0.8.0")
