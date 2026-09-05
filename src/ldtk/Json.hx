@@ -334,6 +334,13 @@ typedef LevelJson = {
 	@added("1.0.0")
 	var worldDepth: Int;
 
+	/**
+		Random seed used to derive the per-layer random seeds of all the Auto-layers of this level (`LayerInstance.seed`).
+		Changing it in the editor regenerates every per-layer seed. This is `null` in levels created before LDtk 1.5.4: in that case, the per-layer seeds are independent.
+	**/
+	@added("1.5.4")
+	var seed: Null<Int>;
+
 	/** Width of the level in pixels **/
 	var pxWid: Int;
 
@@ -1032,6 +1039,14 @@ typedef AutoRuleDef = {
 
 	/** If TRUE, allow rule to be matched by flipping its pattern vertically **/
 	var flipY: Bool;
+
+	/** If TRUE, the tile(s) rendered by this rule can be randomly flipped horizontally (this doesn't affect the pattern matching) **/
+	@added("1.5.4")
+	var tileRandomFlipX: Bool;
+
+	/** If TRUE, the tile(s) rendered by this rule can be randomly flipped vertically (this doesn't affect the pattern matching) **/
+	@added("1.5.4")
+	var tileRandomFlipY: Bool;
 
 	/** Checker mode **/
 	var checker: AutoLayerRuleCheckerMode;
