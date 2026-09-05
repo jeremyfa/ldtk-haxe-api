@@ -1006,8 +1006,15 @@ typedef AutoRuleDef = {
 	/** Pattern width & height. Should only be 1,3,5 or 7. **/
 	var size: Int;
 
-	/** Rule pattern (size x size) **/
+	/** Rule pattern (size x size). Each cell holds its first condition: 0 = ignored, +v = IntGrid value v required, -v = value v forbidden (see `patternAlt` for extra conditions). **/
 	var pattern: Array<Int>;
+
+	/**
+		Extra conditions per pattern cell (same size and order as `pattern`, same value encoding). `null` if no cell has more than one condition.
+		A cell matches if (it has no required value, or the cell value is one of the required values) AND (the cell value is none of the forbidden values).
+	**/
+	@added("1.5.4")
+	var patternAlt: Null< Array<Array<Int>> >;
 
 	/** Default IntGrid value when checking cells outside of level bounds **/
 	@added("0.9.0")
