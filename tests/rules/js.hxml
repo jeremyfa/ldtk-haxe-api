@@ -1,0 +1,7 @@
+-cp src
+-cp tests/rules
+-main RulesDeterminismTest
+-lib hxnodejs
+-dce full
+-js tests/rules/bin/test.js
+--cmd node tests/rules/bin/test.js tests/rules/fixtures tests/rules/bin/out_js.txt

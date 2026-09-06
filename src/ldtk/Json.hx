@@ -1503,7 +1503,7 @@ typedef TilesetDefJson = {
 	@internal
 	@added("0.6.0")
 	var cachedPixelData: Null<{
-		/** An array of 0/1 bytes, encoded in Base64, that tells if a specific TileID is fully opaque (1) or not (0) **/
+		/** A string with one character per TileID, "1" if the tile is fully opaque, "0" otherwise **/
 		@changed("0.6.0")
 		var opaqueTiles: String;
 

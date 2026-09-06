@@ -1,0 +1,6 @@
+-cp src
+-cp tests/rules
+-main RulesDeterminismTest
+-dce full
+-D no-compilation
+-cs tests/rules/bin/cs

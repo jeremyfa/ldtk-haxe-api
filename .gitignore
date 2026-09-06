@@ -3,3 +3,6 @@ bin
 dump
 *.hl
 *.js
+
+tests/rules/cs/obj
+tests/rules/cs/bin

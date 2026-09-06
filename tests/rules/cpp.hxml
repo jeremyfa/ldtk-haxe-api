@@ -1,0 +1,6 @@
+-cp src
+-cp tests/rules
+-main RulesDeterminismTest
+-dce full
+-cpp tests/rules/bin/cpp
+--cmd tests/rules/bin/cpp/RulesDeterminismTest tests/rules/fixtures tests/rules/bin/out_cpp.txt

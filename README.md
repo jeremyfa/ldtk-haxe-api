@@ -74,6 +74,26 @@ If you modify the API, you might need to rebuild samples `HXML`s files themselve
 haxe genSamples.hxml
 ```
 
+## Rule engine (`ldtk.rules`)
+
+The `ldtk.rules` package is a standalone, dependency free implementation of the LDtk auto-layer rules: pattern matching, random tile picks, offsets, stamps and break-on-match. It is the exact code used by the LDtk editor, so a game can recompute the tiles of an auto-layer at runtime (for example after modifying an IntGrid) and get the same result as the editor.
+
+- Every random value is computed with 32 bit integer arithmetic (`haxe.Int32`), so the output is identical on every Haxe target (JS, C++, C#...).
+- `RuleEngine.computeAll()` writes into a reusable `FlatTileBuffer` and allocates nothing once warm, so it can be called intensively.
+- Inputs are described by small interfaces (`RuleSource` for the IntGrid, `RuleTarget` for the receiving layer, `RuleTileset` for the tileset geometry), with default implementations built from the project JSON (`RuleLayerDef`, `ArrayRuleSource`, `SimpleRuleTileset`).
+
+The package only depends on the Haxe standard library and `ldtk.Json`: it can be used with a plain `-cp` on the `src` folder, without the rest of the API.
+
+### Determinism tests
+
+`tests/rules/` runs the engine on real projects and compares the output of several targets:
+
+```
+tests/rules/run_all.sh
+```
+
+It requires Node (JS target), hxcpp (C++ target) and optionally the .NET 8 SDK plus hxcs (C# target, `--skip-cs` to ignore it). Each target prints one line per layer with a hash of the produced tiles; the script fails if the outputs differ. Layers without random features are also compared to the tiles baked in the fixtures by the editor.
+
 ## Unit tests
 
 You can build and run unit tests manually using the following commands **from the repository root**.
