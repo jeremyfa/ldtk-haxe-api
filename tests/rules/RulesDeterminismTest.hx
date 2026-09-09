@@ -185,7 +185,23 @@ class RulesDeterminismTest {
 			for( i in 0...benchIterations )
 				biggest.engine.computeAll(buf, biggest.rulesEval);
 			var dt = (haxe.Timer.stamp()-t0) / benchIterations;
-			Sys.stderr().writeString('bench $name ${biggest.target.getWidth()}x${biggest.target.getHeight()} cells, ${biggest.rulesEval.length} rules, ${buf.tileCount} tiles: ${Math.round(dt*1000000)/1000} ms per pass\n');
+			Sys.stderr().writeString('bench $name ${biggest.target.getWidth()}x${biggest.target.getHeight()} cells, ${biggest.rulesEval.length} rules, ${buf.tileCount} tiles: ${Math.round(dt*1000000)/1000} ms per full pass\n');
+
+			// Partial recompute of a 3x3 brush at the center, toggling a cell value each time
+			var store = new CellTileBuffer();
+			biggest.engine.computeFull(store, biggest.rulesEval);
+			var out : Array<Int> = [];
+			var cx = Std.int(biggest.source.cWid/2);
+			var cy = Std.int(biggest.source.cHei/2);
+			var cells = 0;
+			t0 = haxe.Timer.stamp();
+			for( i in 0...benchIterations ) {
+				biggest.source.setIntGrid(cx, cy, i%2==0 ? 1 : 0);
+				cells += biggest.engine.computeRect(store, biggest.rulesEval, cx-1, cy-1, 3, 3);
+				store.writeDisplayOrder(out);
+			}
+			dt = (haxe.Timer.stamp()-t0) / benchIterations;
+			Sys.stderr().writeString('bench $name partial 3x3 (${Std.int(cells/benchIterations)} cells recomputed, output written): ${Math.round(dt*1000000)/1000} ms per pass\n');
 		}
 	}
 
@@ -210,6 +226,14 @@ class RulesDeterminismTest {
 				}
 		if( !same )
 			fail('$project $levelId ${run.identifier}: runtime path (${flatFromBuffer.length} tiles) differs from editor path (${flat.length} tiles)');
+
+		// Cell indexed store (runtime path with partial recompute support) must match the flat buffer, int for int
+		var store = new CellTileBuffer();
+		run.engine.computeFull(store, run.rulesEval);
+		var fromStore : Array<Int> = [];
+		store.writeDisplayOrder(fromStore);
+		if( !sameInts(fromStore, bufferToStride7(buf)) )
+			fail('$project $levelId ${run.identifier}: cell store (${store.tileCount} tiles) differs from flat buffer (${buf.tileCount} tiles)');
 
 		// Compare with the tiles baked in the fixture, rule by rule, for the deterministic prefix of the evaluation order
 		// (a rule is only comparable if no random feature exists in itself nor in any rule evaluated before it,
@@ -247,6 +271,128 @@ class RulesDeterminismTest {
 
 		var h = hashBuffer(buf, FNV_INIT);
 		line('layer $project $levelId ${run.identifier} rules=${run.rulesEval.length} tiles=${buf.tileCount} hash=${(h:Int)} baked=$baked');
+
+		if( !allRules )
+			testIncremental(project, levelId, run);
+	}
+
+	/**
+		Partial recompute: apply deterministic pseudo random edits to a copy of the source IntGrid, recompute only the
+		edited rectangle in one store and everything in a control store, and require identical outputs after each edit.
+		The incremental source is maintained with `recountRect` (the runtime situation: the array is modified directly),
+		the control source with a full `recount`.
+	**/
+	static function testIncremental(project:String, levelId:String, run:LayerRun) {
+		var w = run.source.cWid;
+		var h = run.source.cHei;
+		var grid = run.source.intGrid.copy();
+		var srcInc = new ArrayRuleSource(grid, w, h, run.sourceGroupUids);
+		var srcCtrl = new ArrayRuleSource(grid, w, h, run.sourceGroupUids);
+		var engineInc = new RuleEngine(srcInc, run.target, run.engine.tileset);
+		var engineCtrl = new RuleEngine(srcCtrl, run.target, run.engine.tileset);
+
+		var maxValue = 1;
+		for( v in grid )
+			if( v>maxValue )
+				maxValue = v;
+
+		var storeInc = new CellTileBuffer();
+		var storeCtrl = new CellTileBuffer();
+		engineInc.computeFull(storeInc, run.rulesEval);
+		var outInc : Array<Int> = [];
+		var outCtrl : Array<Int> = [];
+
+		var seed = run.rulesEval.length * 7919 + w * 31 + h;
+		var totalCells = 0;
+		var edits = 40;
+		var mismatches = 0;
+		for( k in 0...edits ) {
+			var kind = RuleRandom.randSeedCoords(seed, k, 0, 6);
+			var value = RuleRandom.randSeedCoords(seed, k, 1, maxValue+1);
+			var x = RuleRandom.randSeedCoords(seed, k, 2, w);
+			var y = RuleRandom.randSeedCoords(seed, k, 3, h);
+			var rx = x, ry = y, rw = 1, rh = 1;
+			switch kind {
+				case 0, 1: // single cell
+				case 2: rx = x-1; ry = y-1; rw = 3; rh = 3; // brush
+				case 3: rw = 12; // horizontal line
+				case 4: rx = (k%2==0) ? 0 : w-4; ry = (k%4<2) ? 0 : h-4; rw = 4; rh = 4; // block on a border
+				case _: value = grid[x + y*w]; // no-op edit
+			}
+			for( cy in ry...ry+rh )
+			for( cx in rx...rx+rw )
+				if( cx>=0 && cy>=0 && cx<w && cy<h )
+					grid[cx + cy*w] = value;
+
+			srcInc.recountRect(rx, ry, rw, rh);
+			totalCells += engineInc.computeRect(storeInc, run.rulesEval, rx, ry, rw, rh);
+			srcCtrl.recount();
+			engineCtrl.computeFull(storeCtrl, run.rulesEval);
+
+			storeInc.writeDisplayOrder(outInc);
+			storeCtrl.writeDisplayOrder(outCtrl);
+			if( !sameInts(outInc, outCtrl) ) {
+				mismatches++;
+				if( mismatches==1 )
+					fail('$project $levelId ${run.identifier}: partial recompute differs from full recompute at edit $k (kind=$kind value=$value rect=$rx,$ry ${rw}x$rh, ${storeInc.tileCount} vs ${storeCtrl.tileCount} tiles)');
+			}
+		}
+
+		// The incrementally maintained prefilter counters must equal freshly recounted ones
+		var values = new Map<Int,Bool>();
+		for( v in grid )
+			if( v!=0 ) {
+				values.set(v, true);
+				var g = srcCtrl.getGroupUidOfValue(v);
+				if( g>=0 )
+					values.set( ldtk.rules.RuleConst.ruleValueFromGroupUid(g), true );
+			}
+		var counterErrors = 0;
+		for( v in values.keys() ) {
+			if( srcInc.containsIntGridValueOrGroup(v)!=srcCtrl.containsIntGridValueOrGroup(v) )
+				counterErrors++;
+			for( cy in 0...h )
+			for( cx in 0...w )
+				if( srcInc.hasIntGridValueInArea(v, cx, cy)!=srcCtrl.hasIntGridValueInArea(v, cx, cy) )
+					counterErrors++;
+		}
+		if( counterErrors>0 )
+			fail('$project $levelId ${run.identifier}: recountRect counters differ from recount ($counterErrors)');
+
+		var hh = hashInts(outInc, FNV_INIT);
+		line('incremental $project $levelId ${run.identifier} edits=$edits cells=$totalCells tiles=${storeInc.tileCount} hash=${(hh:Int)} mismatches=$mismatches');
+	}
+
+	static function sameInts(a:Array<Int>, b:Array<Int>) : Bool {
+		if( a.length!=b.length )
+			return false;
+		for( i in 0...a.length )
+			if( a[i]!=b[i] )
+				return false;
+		return true;
+	}
+
+	/** Buffer tiles in display order (segments backwards) as 7 ints per tile: the `autoLayerTiles` layout **/
+	static function bufferToStride7(buf:FlatTileBuffer) : Array<Int> {
+		var out = [];
+		var seg = buf.segmentCount-1;
+		while( seg>=0 ) {
+			var i = buf.getSegmentStart(seg);
+			var end = buf.getSegmentEnd(seg);
+			while( i<end ) {
+				for( k in 2...9 )
+					out.push(buf.data[i+k]);
+				i += FlatTileBuffer.STRIDE;
+			}
+			seg--;
+		}
+		return out;
+	}
+
+	static function hashInts(a:Array<Int>, h:Int32) : Int32 {
+		for( v in a )
+			h = ( h ^ (v:Int32) ) * FNV_PRIME;
+		return h;
 	}
 
 	static inline function incr(m:Map<String,Int>, k:String) {
@@ -307,6 +453,8 @@ class LayerRun {
 	public var rulesEval : Array<RuleDef>;
 	public var rulesDisplay : Array<RuleDef>;
 	public var bakedTiles : Null<Array<ldtk.Json.Tile>>;
+	public var source : ArrayRuleSource;
+	public var sourceGroupUids : haxe.ds.Vector<Int>;
 	public function new() {}
 }
 
@@ -449,6 +597,8 @@ class FixtureProject {
 		run.identifier = li.__identifier;
 		run.target = target;
 		run.engine = new RuleEngine(source, target, tileset);
+		run.source = source;
+		run.sourceGroupUids = sourceDef.valueGroupUids;
 		run.rulesEval = def.rulesInEvalOrder(biomeValues, optionalRules);
 		run.rulesDisplay = def.rulesInDisplayOrder(biomeValues, optionalRules);
 		run.bakedTiles = li.autoLayerTiles;

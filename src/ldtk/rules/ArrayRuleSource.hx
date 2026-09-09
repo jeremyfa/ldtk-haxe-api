@@ -79,9 +79,12 @@ class ArrayRuleSource implements RuleSource {
 			changeCount(v, cx, cy, 1);
 	}
 
+	/** Recount everything from the current `intGrid` content (existing counters are reused, not reallocated) **/
 	public function recount() {
-		areaCounts = new Map();
-		layerCounts = new Map();
+		for( counts in areaCounts )
+			for( i in 0...counts.length )
+				counts[i] = 0;
+		layerCounts.clear();
 		for( cy in 0...cHei )
 		for( cx in 0...cWid ) {
 			var v = intGrid[cx + cy*cWid];
@@ -89,6 +92,50 @@ class ArrayRuleSource implements RuleSource {
 				changeCount(v, cx, cy, 1);
 		}
 	}
+
+	/**
+		Recount only the areas intersecting a rectangle of cells. Use it after the shared `intGrid` array was modified
+		directly (not through `setIntGrid`) in that rectangle.
+	**/
+	public function recountRect(cx:Int, cy:Int, wid:Int, hei:Int) {
+		if( wid<=0 || hei<=0 )
+			return;
+		var ax0 = imax( 0, Std.int(cx / RuleConst.AREA_SIZE) );
+		var ax1 = imin( areaCols-1, Std.int((cx + wid - 1) / RuleConst.AREA_SIZE) );
+		var ay0 = imax( 0, Std.int(cy / RuleConst.AREA_SIZE) );
+		var ay1 = imin( areaRows-1, Std.int((cy + hei - 1) / RuleConst.AREA_SIZE) );
+		for( ay in ay0...ay1+1 )
+		for( ax in ax0...ax1+1 )
+			recountArea(ax, ay);
+	}
+
+	function recountArea(ax:Int, ay:Int) {
+		var idx = ax + ay*areaCols;
+
+		// Drop the current counters of this area
+		for( v => counts in areaCounts ) {
+			var c = counts[idx];
+			if( c!=0 ) {
+				counts[idx] = 0;
+				addLayerCount(v, -c);
+			}
+		}
+
+		// Recount its cells
+		var x0 = ax * RuleConst.AREA_SIZE;
+		var y0 = ay * RuleConst.AREA_SIZE;
+		var x1 = imin( cWid, x0 + RuleConst.AREA_SIZE );
+		var y1 = imin( cHei, y0 + RuleConst.AREA_SIZE );
+		for( cy in y0...y1 )
+		for( cx in x0...x1 ) {
+			var v = intGrid[cx + cy*cWid];
+			if( v!=0 )
+				changeCount(v, cx, cy, 1);
+		}
+	}
+
+	inline function imin(a:Int, b:Int) return a<b ? a : b;
+	inline function imax(a:Int, b:Int) return a>b ? a : b;
 
 	function changeCount(v:Int, cx:Int, cy:Int, delta:Int) {
 		// Value
@@ -114,7 +161,10 @@ class ArrayRuleSource implements RuleSource {
 		}
 		var idx = Std.int(cx / RuleConst.AREA_SIZE) + Std.int(cy / RuleConst.AREA_SIZE) * areaCols;
 		counts[idx] += delta;
+		addLayerCount(v, delta);
+	}
 
+	function addLayerCount(v:Int, delta:Int) {
 		var total = ( layerCounts.exists(v) ? layerCounts.get(v) : 0 ) + delta;
 		if( total<=0 )
 			layerCounts.remove(v);

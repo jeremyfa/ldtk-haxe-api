@@ -9,8 +9,9 @@ import ldtk.rules.AutoTileSink;
 
 	Two output paths share the same matching and tile production code:
 	- the editor path works on an `AutoTileCache` map (per rule, per cell), supports partial recomputes (`applyRulesInRect`) and applies break-on-match as a final pass;
-	- the runtime path (`computeAll`) writes into a reusable `FlatTileBuffer` and applies break-on-match on the fly.
-	Both produce the same tiles.
+	- the runtime path writes into a reusable buffer and applies break-on-match on the fly: `computeAll` fills a
+	  `FlatTileBuffer`, `computeFull` and `computeRect` fill a `CellTileBuffer` which supports partial recomputes.
+	All produce the same tiles.
 **/
 class RuleEngine {
 	public var source : RuleSource;
@@ -19,6 +20,11 @@ class RuleEngine {
 
 	var mapSink : MapAutoTileCache;
 	var locks : haxe.ds.Vector<Bool>;
+
+	// Tiles produced by the last `applyRuleAt` (used by the runtime loops to decide break-on-match locks)
+	var addedTiles = 0;
+	var addedOpaque = false;
+	var trackOpaque = false;
 
 	public function new(source:RuleSource, target:RuleTarget, tileset:RuleTileset) {
 		this.source = source;
@@ -125,6 +131,9 @@ class RuleEngine {
 		The sink must already be positioned on this rule (`beginRule`).
 	**/
 	public function applyRuleAt(sink:AutoTileSink, r:RuleDef, cx:Int, cy:Int) : Bool {
+		addedTiles = 0;
+		addedOpaque = false;
+
 		if( !r.isRelevantAt(source, cx, cy) )
 			return false;
 
@@ -166,7 +175,7 @@ class RuleEngine {
 
 		if( r.tileMode==Single ) {
 			for( tid in tids )
-				sink.add(coordId, baseX, baseY, tileset.getTileSourceX(tid), tileset.getTileSourceY(tid), tid, renderFlips, r.alpha);
+				emit(sink, coordId, baseX, baseY, tid, renderFlips, r.alpha);
 		}
 		else {
 			// Stamp: tiles keep their relative layout, around the pivot
@@ -189,9 +198,16 @@ class RuleEngine {
 			for( tid in tids ) {
 				var xOff = Std.int( ( tileset.getTileCx(tid) - left - r.pivotX*(right-left) + pivotX ) * gridSize ) * sx;
 				var yOff = Std.int( ( tileset.getTileCy(tid) - top - r.pivotY*(bottom-top) + pivotY ) * gridSize ) * sy;
-				sink.add(coordId, baseX + xOff, baseY + yOff, tileset.getTileSourceX(tid), tileset.getTileSourceY(tid), tid, renderFlips, r.alpha);
+				emit(sink, coordId, baseX + xOff, baseY + yOff, tid, renderFlips, r.alpha);
 			}
 		}
+	}
+
+	inline function emit(sink:AutoTileSink, coordId:Int, x:Int, y:Int, tid:Int, flips:Int, alpha:Float) {
+		sink.add(coordId, x, y, tileset.getTileSourceX(tid), tileset.getTileSourceY(tid), tid, flips, alpha);
+		addedTiles++;
+		if( trackOpaque && !addedOpaque && tileset.isTileOpaque(tid) )
+			addedOpaque = true;
 	}
 
 	/** TRUE if a rule that produced tiles in a cell prevents the following rules from rendering there **/
@@ -209,41 +225,72 @@ class RuleEngine {
 	public function computeAll(buffer:FlatTileBuffer, rulesEvalOrder:Array<RuleDef>) {
 		buffer.reset();
 		ensureLocks();
+		computeCells(buffer, rulesEvalOrder, 0, 0, target.getWidth()-1, target.getHeight()-1);
+	}
 
+	/** Compute every tile of the layer into a cell indexed store (emptied first). Returns the number of computed cells. **/
+	public function computeFull(store:CellTileBuffer, rulesEvalOrder:Array<RuleDef>) : Int {
 		var w = target.getWidth();
 		var h = target.getHeight();
-		var data = buffer.data;
+		store.reset(w*h);
+		store.setRules(rulesEvalOrder);
+		ensureLocks();
+		computeCells(store, rulesEvalOrder, 0, 0, w-1, h-1);
+		return w*h;
+	}
+
+	/**
+		Recompute the tiles of a rectangle of cells in a store previously filled by `computeFull` (or `computeRect`),
+		after the source IntGrid changed in that rectangle. The area is expanded by `MAX_RADIUS` so that every pattern
+		reading a modified cell is re-evaluated; break-on-match locks are reset and recomputed for these cells only.
+		The result is identical to a full recompute. Falls back to `computeFull` if the store does not match the layer
+		or if the rule list changed. Returns the number of recomputed cells.
+	**/
+	public function computeRect(store:CellTileBuffer, rulesEvalOrder:Array<RuleDef>, cx:Int, cy:Int, wid:Int, hei:Int) : Int {
+		var w = target.getWidth();
+		var h = target.getHeight();
+		if( store.cellCount!=w*h || locks==null || locks.length!=w*h || store.setRules(rulesEvalOrder) )
+			return computeFull(store, rulesEvalOrder);
+		if( wid<=0 || hei<=0 )
+			return 0;
+
+		var left = imax( 0, cx - RuleConst.MAX_RADIUS );
+		var right = imin( w-1, cx + wid-1 + RuleConst.MAX_RADIUS );
+		var top = imax( 0, cy - RuleConst.MAX_RADIUS );
+		var bottom = imin( h-1, cy + hei-1 + RuleConst.MAX_RADIUS );
+		if( right<left || bottom<top )
+			return 0;
+
+		store.clearRect(left, top, right, bottom, w);
+		for( y in top...bottom+1 )
+		for( x in left...right+1 )
+			locks[x + y*w] = false;
+
+		computeCells(store, rulesEvalOrder, left, top, right, bottom);
+		return (right-left+1) * (bottom-top+1);
+	}
+
+	/** Shared runtime loop: rules in evaluation order, cells of the rectangle (inclusive bounds) row by row, locks applied on the fly **/
+	function computeCells(sink:AutoTileSink, rulesEvalOrder:Array<RuleDef>, left:Int, top:Int, right:Int, bottom:Int) {
+		var w = target.getWidth();
 
 		for( r in rulesEvalOrder ) {
-			buffer.beginRule(r.uid);
+			sink.beginRule(r.uid);
 			var mayLock = locksCell(r);
-			var needsOpaqueCheck = !r.breakOnMatch;
+			trackOpaque = mayLock && !r.breakOnMatch;
 
-			for( cy in 0...h )
-			for( cx in 0...w ) {
+			for( cy in top...bottom+1 )
+			for( cx in left...right+1 ) {
 				var cid = cx + cy*w;
 				if( locks[cid] )
 					continue;
 
-				var before = buffer.length;
-				applyRuleAt(buffer, r, cx, cy);
-				if( buffer.length==before || !mayLock )
-					continue;
-
-				if( !needsOpaqueCheck )
+				applyRuleAt(sink, r, cx, cy);
+				if( addedTiles>0 && mayLock && ( r.breakOnMatch || addedOpaque ) )
 					locks[cid] = true;
-				else {
-					var i = before;
-					while( i<buffer.length ) {
-						if( tileset.isTileOpaque( data[i+2] ) ) {
-							locks[cid] = true;
-							break;
-						}
-						i += FlatTileBuffer.STRIDE;
-					}
-				}
 			}
 		}
+		trackOpaque = false;
 	}
 
 
