@@ -18,6 +18,9 @@ class RuleEngine {
 	public var target : RuleTarget;
 	public var tileset : RuleTileset;
 
+	/** Optional: gives the values around the source layer. Without it (default), only `outOfBoundsValue` is used there, as in the LDtk editor. **/
+	public var outside : Null<RuleOutside> = null;
+
 	var mapSink : MapAutoTileCache;
 	var locks : haxe.ds.Vector<Bool>;
 
@@ -78,10 +81,14 @@ class RuleEngine {
 			var value : Int;
 			if( scx>=0 && scx<w && scy>=0 && scy<h )
 				value = source.getIntGrid(scx, scy);
-			else if( r.outOfBoundsValue==null )
-				return false;
-			else
-				value = r.outOfBoundsValue;
+			else {
+				value = outside!=null ? outside.getIntGridOutside(scx, scy) : -1;
+				if( value<0 ) {
+					if( r.outOfBoundsValue==null )
+						return false;
+					value = r.outOfBoundsValue;
+				}
+			}
 
 			var alt = patternAlt[id];
 			if( alt.length==0 ) {
