@@ -7,6 +7,8 @@ import ldtk.rules.AutoTileSink;
 	The auto-layer rule engine: matches rule patterns against a `RuleSource` IntGrid and produces tiles for a `RuleTarget` layer.
 	One engine per target layer instance, reusable. Hot paths never allocate.
 
+	Rules draw with `tileset`, except those that name one of their own (`RuleDef.tileset`).
+
 	Two output paths share the same matching and tile production code:
 	- the editor path works on an `AutoTileCache` map (per rule, per cell), supports partial recomputes (`applyRulesInRect`) and applies break-on-match as a final pass;
 	- the runtime path writes into a reusable buffer and applies break-on-match on the fly: `computeAll` fills a
@@ -133,6 +135,11 @@ class RuleEngine {
 
 	/* TILE PRODUCTION *****************************************************************/
 
+	/** The tileset a rule draws with: its own when it names one, the one of the engine otherwise **/
+	inline function tilesetOf(r:RuleDef) : RuleTileset {
+		return r.tileset!=null ? r.tileset : tileset;
+	}
+
 	/**
 		Check and apply a rule at given coord (all flip variants). Returns TRUE if the rule matched.
 		The sink must already be positioned on this rule (`beginRule`).
@@ -179,10 +186,11 @@ class RuleEngine {
 		var baseX = cx*gridSize + r.getXOffsetForCoord(seed, cx, cy, renderFlips);
 		var baseY = cy*gridSize + r.getYOffsetForCoord(seed, cx, cy, renderFlips);
 		var coordId = cx + cy*target.getWidth();
+		var tileset = tilesetOf(r);
 
 		if( r.tileMode==Single ) {
 			for( tid in tids )
-				emit(sink, coordId, baseX, baseY, tid, renderFlips, r.alpha);
+				emit(sink, tileset, coordId, baseX, baseY, tid, renderFlips, r.alpha);
 		}
 		else {
 			// Stamp: tiles keep their relative layout, around the pivot
@@ -205,12 +213,12 @@ class RuleEngine {
 			for( tid in tids ) {
 				var xOff = Std.int( ( tileset.getTileCx(tid) - left - r.pivotX*(right-left) + pivotX ) * gridSize ) * sx;
 				var yOff = Std.int( ( tileset.getTileCy(tid) - top - r.pivotY*(bottom-top) + pivotY ) * gridSize ) * sy;
-				emit(sink, coordId, baseX + xOff, baseY + yOff, tid, renderFlips, r.alpha);
+				emit(sink, tileset, coordId, baseX + xOff, baseY + yOff, tid, renderFlips, r.alpha);
 			}
 		}
 	}
 
-	inline function emit(sink:AutoTileSink, coordId:Int, x:Int, y:Int, tid:Int, flips:Int, alpha:Float) {
+	inline function emit(sink:AutoTileSink, tileset:RuleTileset, coordId:Int, x:Int, y:Int, tid:Int, flips:Int, alpha:Float) {
 		sink.add(coordId, x, y, tileset.getTileSourceX(tid), tileset.getTileSourceY(tid), tid, flips, alpha);
 		addedTiles++;
 		if( trackOpaque && !addedOpaque && tileset.isTileOpaque(tid) )
@@ -392,6 +400,7 @@ class RuleEngine {
 				else if( r.breakOnMatch )
 					locks[cid] = true;
 				else if( !r.hasAnyPositionOffset() && r.alpha>=1 ) {
+					var tileset = tilesetOf(r);
 					for( t in tiles )
 						if( tileset.isTileOpaque(t.tid) ) {
 							locks[cid] = true;

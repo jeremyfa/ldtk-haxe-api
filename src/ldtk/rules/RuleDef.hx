@@ -49,6 +49,9 @@ class RuleDef {
 	public var perlinScale : Float = 0.2;
 	public var perlinOctaves = 2;
 
+	/** Optional: the tileset this rule draws with. Without it (default), the one of the engine. **/
+	public var tileset : Null<RuleTileset> = null;
+
 	/** IntGrid values (or group rule values) that must exist for this rule to possibly match. Derived by `updateUsedValues()`. **/
 	public var explicitlyRequiredValues(default,null) : Array<Int> = [];
 
